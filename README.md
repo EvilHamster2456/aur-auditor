@@ -75,7 +75,7 @@ https://wtako.net/services/aur-audit
 
 - **API Author**: [wtako.net](https://wtako.net)
 - **API Documentation**: [AUR Audit Docs](https://wtako.net/services/aur-audit)
-- **CLI Tool Author**: Твой Ник
+- **CLI Tool Author**: EvilHamster2456
 
 ## 📄 License
 
