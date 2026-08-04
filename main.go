@@ -12,6 +12,7 @@ import (
     "os"
     "os/exec"
     "strings"
+    "time"
 )
 
 // Structures matching the API response
@@ -100,7 +101,7 @@ var translations = map[string]LangStrings{
         PackageLine:   "Пакет: %s (Версия: %s)\n",
         DescLine:      "Описание: %s\n",
         StatusLine:    "Статус: %s | Ссылка: %s\n",
-        SummaryLine:   "ИТОГО: Проверено %d пакетов. Безопасных: %d. С предупреждениями: %d.\n",
+        SummaryLine:   "ИТОГО: Проверено %d пакетов. Безопасных: %d. С предупреждениями: %d. Нет данных: %d.\n",
         SavedToFile:   "Результат успешно сохранен в файл: %s\n",
         PacmanError:   "Ошибка при выполнении 'pacman -Qqm': %v. Убедитесь, что pacman установлен.",
         NetError:      "Предупреждение: ошибка сети: %v\n",
@@ -137,7 +138,7 @@ var translations = map[string]LangStrings{
         PackageLine:   "Package: %s (Version: %s)\n",
         DescLine:      "Description: %s\n",
         StatusLine:    "Status: %s | URL: %s\n",
-        SummaryLine:   "TOTAL: Checked %d packages. Safe: %d. With warnings: %d.\n",
+        SummaryLine:   "TOTAL: Checked %d packages. Safe: %d. With warnings: %d. No data: %d.\n",
         SavedToFile:   "Result successfully saved to file: %s\n",
         PacmanError:   "Error executing 'pacman -Qqm': %v. Make sure pacman is installed.",
         NetError:      "Warning: network error: %v\n",
@@ -150,7 +151,7 @@ var translations = map[string]LangStrings{
 // Detect system language using the LANG environment variable
 func detectLang() string {
     langEnv := os.Getenv("LANG")
-    if strings.Contains(strings.ToLower(langEnv), "ru") {
+    if strings.HasPrefix(strings.ToLower(langEnv), "ru") {
         return "ru"
     }
     return "en"
@@ -172,6 +173,16 @@ func getLangForUsage() string {
         }
     }
     return detectLang()
+}
+
+func writeFlags(b *strings.Builder, label string, flags []string) {
+    if len(flags) == 0 {
+        return
+    }
+    b.WriteString(fmt.Sprintf(label, len(flags)))
+    for i, f := range flags {
+        b.WriteString(fmt.Sprintf("  %d. %s\n", i+1, f))
+    }
 }
 
 func main() {
@@ -286,18 +297,18 @@ func main() {
             log.Fatalf("Request creation error: %v", err)
         }
 
-        req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AUR-Auditor/1.0")
+        req.Header.Set("User-Agent", "AUR-Auditor/1.0")
         req.Header.Set("Accept", "application/json")
 
-        client := &http.Client{}
+        client := &http.Client{Timeout: 30 * time.Second}
         resp, err := client.Do(req)
         if err != nil {
             log.Printf(T.NetError, err)
             continue
         }
+        defer resp.Body.Close()
 
         body, err := io.ReadAll(resp.Body)
-        resp.Body.Close()
         if err != nil {
             log.Printf(T.ReadError, err)
             continue
@@ -309,10 +320,12 @@ func main() {
         }
 
         var batchResults AuditResponse
-        if err := json.Unmarshal(body, &batchResults); err == nil {
-            for k, v := range batchResults.Packages {
-                auditResults.Packages[k] = v
-            }
+        if err := json.Unmarshal(body, &batchResults); err != nil {
+            log.Printf("JSON parse error: %v", err)
+            continue
+        }
+        for k, v := range batchResults.Packages {
+            auditResults.Packages[k] = v
         }
     }
 
@@ -322,11 +335,13 @@ func main() {
 
     safeCount := 0
     dangerCount := 0
+    noDataCount := 0
 
     for _, pkg := range packages {
         info, found := auditResults.Packages[pkg]
         if !found {
             reportBuilder.WriteString(fmt.Sprintf(T.NoData, pkg))
+            noDataCount++
             continue
         }
 
@@ -343,29 +358,14 @@ func main() {
             reportBuilder.WriteString(fmt.Sprintf(T.Danger, totalFlags, len(info.BlackFlags), len(info.RedFlags), len(info.YellowFlags)))
             dangerCount++
 
-            if len(info.BlackFlags) > 0 {
-                reportBuilder.WriteString(fmt.Sprintf(T.BlackFlags, len(info.BlackFlags)))
-                for i, flag := range info.BlackFlags {
-                    reportBuilder.WriteString(fmt.Sprintf("  %d. %s\n", i+1, flag))
-                }
-            }
-            if len(info.RedFlags) > 0 {
-                reportBuilder.WriteString(fmt.Sprintf(T.RedFlags, len(info.RedFlags)))
-                for i, flag := range info.RedFlags {
-                    reportBuilder.WriteString(fmt.Sprintf("  %d. %s\n", i+1, flag))
-                }
-            }
-            if len(info.YellowFlags) > 0 {
-                reportBuilder.WriteString(fmt.Sprintf(T.YellowFlags, len(info.YellowFlags)))
-                for i, flag := range info.YellowFlags {
-                    reportBuilder.WriteString(fmt.Sprintf("  %d. %s\n", i+1, flag))
-                }
-            }
+            writeFlags(&reportBuilder, T.BlackFlags, info.BlackFlags)
+            writeFlags(&reportBuilder, T.RedFlags, info.RedFlags)
+            writeFlags(&reportBuilder, T.YellowFlags, info.YellowFlags)
         }
         reportBuilder.WriteString("\n")
     }
 
-    reportBuilder.WriteString(fmt.Sprintf(T.SummaryLine, len(packages), safeCount, dangerCount))
+    reportBuilder.WriteString(fmt.Sprintf(T.SummaryLine, len(packages), safeCount, dangerCount, noDataCount))
 
     // Add copyright information to the final report
     reportBuilder.WriteString(T.CreditLine)
