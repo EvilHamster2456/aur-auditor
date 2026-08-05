@@ -16,7 +16,7 @@ This tool interacts with the [AUR Audit API](https://wtako.net/services/aur-audi
 
 ### From Source (Requires Go 1.21+)
 ```bash
-git clone https://github.com/твой-ник/aur-auditor.git
+git clone https://github.com/aur-auditor.git
 cd aur-auditor
 go build -ldflags="-s -w" -o aur-auditor main.go
 ```
